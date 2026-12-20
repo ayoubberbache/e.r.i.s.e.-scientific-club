@@ -259,6 +259,7 @@ export function Events() {
                       </div>
 
                       {/* Post Media (Collage or Single) */}
+                      {((event.images && event.images.length > 0) || Boolean(event.image)) && (
                       <div className="relative aspect-video bg-secondary/30 border-y border-subtle overflow-hidden">
                         {event.images && event.images.length > 1 ? (
                           <div 
@@ -292,6 +293,7 @@ export function Events() {
                           />
                         )}
                       </div>
+                      )}
 
                       {/* Post Footer */}
                       <div className="p-5 border-t border-subtle bg-dominant/30">

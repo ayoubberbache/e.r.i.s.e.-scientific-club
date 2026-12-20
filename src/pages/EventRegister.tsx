@@ -299,7 +299,7 @@ export function EventRegister() {
         setError(`${language === 'ar' ? 'يرجى كتابة بريد إلكتروني صالح لـ' : 'Please enter a valid email for'} ${roleLabel}.`);
         return;
       }
-      if (!isValidPhone(cleanPhone)) {
+      if (cleanPhone && !isValidPhone(cleanPhone)) {
         setError(`${language === 'ar' ? 'يرجى كتابة رقم هاتف صالح لـ' : 'Please enter a valid phone number for'} ${roleLabel}.`);
         return;
       }
@@ -357,22 +357,7 @@ export function EventRegister() {
         throw new Error(json.error || `Registration failed (${res.status})`);
       }
 
-      // Send fallback confirmation email only if /api/submit-event-registration did not already send one
-      if (!json.emailSent) {
-        fetch('/api/send-registration-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            full_name: sanitizedMembers[0].full_name,
-            email: sanitizedMembers[0].email,
-            phone: sanitizedMembers[0].phone || '',
-            study_year: studyYear || '',
-            eventTitle: getLocalized(event, 'title') || event.title,
-            isEvent: true
-          })
-        }).catch(e => console.warn('Event email trigger warning:', e));
-      }
-
+      // Confirmation / acceptance email is only sent once an admin accepts the registration.
       setSuccess(true);
     } catch (err: any) {
       console.error('Registration submission error:', err);
@@ -916,8 +901,7 @@ export function EventRegister() {
                           type="tel"
                           value={member.phone}
                           onChange={(e) => handleMemberChange(index, 'phone', e.target.value)}
-                          placeholder={language === 'ar' ? 'رقم الهاتف *' : 'Phone Number *'}
-                          required
+                          placeholder={language === 'ar' ? 'رقم الهاتف (اختياري)' : 'Phone Number (Optional)'}
                           className={`w-full px-3 py-1.5 text-xs sm:text-sm border transition-colors ${
                             isDark
                               ? 'bg-slate-950 border-slate-800 text-white focus:border-[#00e5ff] focus:outline-none'

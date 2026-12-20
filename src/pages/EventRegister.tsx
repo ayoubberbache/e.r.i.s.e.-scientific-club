@@ -248,8 +248,9 @@ export function EventRegister() {
     }
 
     const isHackathon = event.registration_type === 'hackathon';
-    const isWorkshopOrBootcamp = event.registration_type === 'workshop' || event.registration_type === 'bootcamp';
     const isTeam = isHackathon ? participationMode === 'team' : event.registration_type === 'team';
+    const isSimpleWorkshop = !isTeam && !isHackathon && (event.registration_type === 'individual' || /workshop/i.test(String(event.title || '')));
+    const isWorkshopOrBootcamp = !isSimpleWorkshop && (event.registration_type === 'workshop' || event.registration_type === 'bootcamp');
     const cleanTeamName = sanitizeString(teamName);
 
     if (isTeam && !cleanTeamName) {
@@ -257,7 +258,7 @@ export function EventRegister() {
       return;
     }
 
-    // 12-digit student registration number validation for workshops/bootcamps
+    // 12-digit student registration number validation for non-simple workshops/bootcamps
     if (isWorkshopOrBootcamp) {
       const cleanStudentNum = studentNumber.trim();
       if (!cleanStudentNum || !/^\d{12}$/.test(cleanStudentNum)) {
@@ -266,18 +267,20 @@ export function EventRegister() {
       }
     }
 
-    const selectedInst = isLocalStudent
+    const selectedInst = isSimpleWorkshop
       ? HNS_RE2SD_NAME
-      : (institution === 'Other Institution / University' || institution === 'تحديد مؤسسة أخرى'
-        ? sanitizeString(customInstitution)
-        : sanitizeString(institution));
+      : isLocalStudent
+        ? HNS_RE2SD_NAME
+        : (institution === 'Other Institution / University' || institution === 'تحديد مؤسسة أخرى'
+          ? sanitizeString(customInstitution)
+          : sanitizeString(institution));
 
-    if (!selectedInst) {
+    if (!isSimpleWorkshop && !selectedInst) {
       setError(language === 'ar' ? 'يرجى اختيار أو كتابة اسم المؤسسة / الجامعة.' : 'Please select or specify your institution/university.');
       return;
     }
 
-    if (!studyYear) {
+    if (!isSimpleWorkshop && !studyYear) {
       setError(language === 'ar' ? 'يرجى اختيار المستوى الدراسي.' : 'Please select your study year.');
       return;
     }
@@ -289,7 +292,7 @@ export function EventRegister() {
       
       const cleanName = sanitizeString(m.full_name);
       const cleanEmail = sanitizeString(m.email).toLowerCase();
-      const cleanPhone = sanitizeString(m.phone);
+      const cleanPhone = isSimpleWorkshop ? '' : sanitizeString(m.phone);
 
       if (!cleanName) {
         setError(`${language === 'ar' ? 'يرجى كتابة الاسم واللقب لـ' : 'Please enter full name for'} ${roleLabel}.`);
@@ -330,12 +333,12 @@ export function EventRegister() {
       const regPayload = {
         event_id: Number(event.id),
         registration_type: isHackathon ? (isTeam ? 'team' : 'individual') : (event.registration_type || 'individual'),
-        team_name: teamOrStudent,
-        institution: instWithId,
-        study_year: sanitizeString(studyYear),
+        team_name: isSimpleWorkshop ? null : teamOrStudent,
+        institution: isSimpleWorkshop ? null : instWithId,
+        study_year: isSimpleWorkshop ? null : sanitizeString(studyYear),
         has_companion: isTeam ? hasCompanion : false,
         companion_name: isTeam && hasCompanion ? cleanCompanionName : null,
-        companion_role: companionOrStudent,
+        companion_role: isSimpleWorkshop ? null : companionOrStudent,
         status: 'pending'
       };
 
@@ -401,9 +404,10 @@ export function EventRegister() {
   }
 
   const isHackathon = event.registration_type === 'hackathon';
-  const isWorkshopOrBootcamp = event.registration_type === 'workshop' || event.registration_type === 'bootcamp';
   const isCustom = event.registration_type === 'custom' || (!['hackathon', 'workshop', 'bootcamp', 'individual', 'team'].includes(event.registration_type) && !!event.registration_type);
   const isTeam = isHackathon ? participationMode === 'team' : event.registration_type === 'team';
+  const isSimpleWorkshop = !isTeam && !isHackathon && (event.registration_type === 'individual' || /workshop/i.test(String(event.title || '')));
+  const isWorkshopOrBootcamp = !isSimpleWorkshop && (event.registration_type === 'workshop' || event.registration_type === 'bootcamp');
   const eventTitle = getLocalized(event, 'title') || event.title;
   const eventDesc = getLocalized(event, 'description') || event.description;
   const eventLocation = getLocalized(event, 'location') || event.location;
@@ -556,9 +560,9 @@ export function EventRegister() {
                   {language === 'ar' ? 'تم تسجيلك بنجاح' : 'Registration Successful'}
                 </h2>
                 <p className={`text-sm max-w-md mx-auto mb-6 leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  {language === 'ar' 
-                    ? 'شكراً لتسجيلك في الفعالية. لقد تم إرسال تفاصيل التأكيد إلى بريدك الإلكتروني.'
-                    : 'Thank you for registering. A confirmation summary has been sent to your email.'}
+                  {language === 'ar'
+                    ? 'شكراً لتسجيلك. طلبك قيد المراجعة حالياً، وسيتم إرسال بريد القبول إلى بريدك الإلكتروني لاحقاً بعد الموافقة عليه.'
+                    : 'Thank you for registering. Your registration is pending review — the acceptance email will be sent to your email address later once approved.'}
                 </p>
                 <div className="flex justify-center gap-3">
                   <Link
@@ -701,6 +705,8 @@ export function EventRegister() {
                 )}
 
                 {/* Local (HNS-RE2SD) vs Non-Local Toggle */}
+                {!isSimpleWorkshop && (
+                <>
                 <div className="space-y-2">
                   <label className={`block text-xs font-bold uppercase tracking-wider ${
                     isDark ? 'text-slate-300' : 'text-slate-700'
@@ -824,6 +830,8 @@ export function EventRegister() {
                     </select>
                   </div>
                 </div>
+                </>
+                )}
 
                 {/* Member Details */}
                 <div className="space-y-3 pt-2">
@@ -872,7 +880,7 @@ export function EventRegister() {
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className={`grid grid-cols-1 ${isSimpleWorkshop ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2.5`}>
                         <input
                           type="text"
                           value={member.full_name}
@@ -897,6 +905,7 @@ export function EventRegister() {
                               : 'bg-white border-slate-300 text-slate-900 focus:border-[#0d5c63] focus:outline-none'
                           }`}
                         />
+                        {!isSimpleWorkshop && (
                         <input
                           type="tel"
                           value={member.phone}
@@ -908,6 +917,7 @@ export function EventRegister() {
                               : 'bg-white border-slate-300 text-slate-900 focus:border-[#0d5c63] focus:outline-none'
                           }`}
                         />
+                        )}
                       </div>
                     </div>
                   ))}

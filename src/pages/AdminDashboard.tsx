@@ -2497,7 +2497,9 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                         </div>
 
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Event: <strong className="text-slate-800">{item.events?.title || `#${item.event_id}`}</strong> • {decodeHtmlEntities(item.institution)} ({decodeHtmlEntities(item.study_year)})
+                          Event: <strong className="text-slate-800">{item.events?.title || `#${item.event_id}`}</strong>
+                          {item.institution ? ` • ${decodeHtmlEntities(item.institution)}` : ''}
+                          {item.study_year ? ` (${decodeHtmlEntities(item.study_year)})` : ''}
                         </p>
                       </div>
                     </div>

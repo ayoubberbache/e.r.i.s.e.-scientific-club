@@ -25,6 +25,7 @@ import {
   clearAuthSession,
   getAuthHeader,
 } from '../lib/authCrypto';
+import { decodeHtmlEntities } from '../lib/security';
 
 // Configuration toggle to mask/hide Projects, Organization, and Media portals from Super Admin panel
 const MASK_PORTAL_BUTTONS = false;
@@ -604,7 +605,13 @@ export function AdminDashboard() {
       }
 
       if (isBulkEmailMode) {
-        setEmailSuccessMsg(`Successfully sent ${recipientsList.length} ${emailType === 'meeting' ? 'interview invitation' : 'acceptance'} email(s)!`);
+        const label =
+          emailType === 'meeting'
+            ? 'interview invitation'
+            : emailType === 'event_invitation' || emailType === 'event_acceptance'
+            ? 'event confirmation'
+            : 'acceptance';
+        setEmailSuccessMsg(`Successfully sent ${recipientsList.length} ${label} email(s)!`);
         setSelectedMemberIds(new Set());
       } else {
         setEmailSuccessMsg(`Email sent successfully to ${recipientsList[0]?.email}!`);
@@ -818,7 +825,7 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
       if (!fetched) {
         let query = supabase.from('event_registrations').select(`
           *,
-          events ( title ),
+          events ( title, event_category, date, time, location, email_template_id ),
           event_registration_members ( * )
         `).order('registered_at', { ascending: false });
 
@@ -2098,10 +2105,21 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                   </div>
                 )}
 
+                <div className="p-2.5 rounded bg-sky-50 border border-sky-200 text-[11px] text-sky-900 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold">Phone Number Field</span>
+                    <span className="px-1.5 py-0.5 bg-white border border-sky-300 font-mono text-[10px] font-bold">Optional (Off)</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold">Confirmation Email Trigger</span>
+                    <span className="px-1.5 py-0.5 bg-white border border-sky-300 font-mono text-[10px] font-bold">After Admin Acceptance</span>
+                  </div>
+                </div>
+
                 <div className="pt-2 border-t border-slate-200 mt-2 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label className="block text-xs font-bold text-slate-700">
-                      Confirmation Email Template (Optional)
+                      Acceptance Email Template (Sent After Approval)
                     </label>
                     <button
                       type="button"
@@ -2479,7 +2497,7 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                         </div>
 
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Event: <strong className="text-slate-800">{item.events?.title || `#${item.event_id}`}</strong> • {item.institution} ({item.study_year})
+                          Event: <strong className="text-slate-800">{item.events?.title || `#${item.event_id}`}</strong> • {decodeHtmlEntities(item.institution)} ({decodeHtmlEntities(item.study_year)})
                         </p>
                       </div>
                     </div>
@@ -2647,10 +2665,22 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                         <button
                           onClick={() => {
                             const targetName = isTeam ? (item.team_name || 'Team') : leader.full_name;
+                            const linkedTplId = item.events?.email_template_id || '';
+                            const linkedTpl = savedEmailTemplates.find((t) => t.id === linkedTplId) as any;
+                            const tplDetails = linkedTpl?.theme_config?.eventDetails || {};
+                            const evDateTime = [item.events?.date, item.events?.time].filter(Boolean).join(' • ')
+                              || [tplDetails.day, tplDetails.time].filter(Boolean).join(' • ')
+                              || '';
+                            const evLocation = item.events?.location || tplDetails.place || '';
+                            const evNotes = tplDetails.notes || '';
                             setIsBulkEmailMode(false);
                             setTargetRecipientName(targetName);
                             setTargetEmail(leader.email || '');
-                            setEventTitle(item.events?.title || 'E.R.I.S.E. Event');
+                            setEventTitle(item.events?.title || tplDetails.eventTitle || 'E.R.I.S.E. Event');
+                            setSelectedEmailTemplateId(linkedTplId);
+                            setMeetingDateTime(evDateTime);
+                            setMeetingLocation(evLocation);
+                            setEventNotes(evNotes);
                             setEmailType('event_invitation');
                             setEmailSuccessMsg(null);
                             setEmailErrorMsg(null);
@@ -4295,7 +4325,19 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                   </label>
                   <select
                     value={selectedEmailTemplateId}
-                    onChange={(e) => setSelectedEmailTemplateId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedEmailTemplateId(nextId);
+                      const picked = savedEmailTemplates.find((t) => t.id === nextId) as any;
+                      const d = picked?.theme_config?.eventDetails;
+                      if (d && (emailType === 'event_invitation' || emailType === 'event_acceptance')) {
+                        if (d.eventTitle) setEventTitle(d.eventTitle);
+                        const dt = [d.day, d.time].filter(Boolean).join(' • ');
+                        if (dt) setMeetingDateTime(dt);
+                        if (d.place) setMeetingLocation(d.place);
+                        if (d.notes) setEventNotes(d.notes);
+                      }
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:border-slate-800 focus:bg-white text-xs font-semibold text-slate-900"
                   >
                     <option value="">Use Default Built-in Layout</option>

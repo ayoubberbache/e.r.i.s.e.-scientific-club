@@ -97,7 +97,7 @@ export default async function handler(req: any, res: any) {
     if (table === 'event_registrations') {
       let query = supabase
         .from('event_registrations')
-        .select('*, events ( title, event_category ), event_registration_members ( * )')
+        .select('*, events ( title, event_category, date, time, location, email_template_id ), event_registration_members ( * )')
         .order('registered_at', { ascending: false });
 
       if (eventId && eventId !== 'all') {

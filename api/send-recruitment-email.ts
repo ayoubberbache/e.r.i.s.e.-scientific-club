@@ -134,12 +134,14 @@ function buildBuiltinEmail(params: {
 
   if (normType === 'accepted' || normType === 'acceptance' || normType === 'welcome_member') {
     return {
-      subject: params.customSubject || `Welcome to E.R.I.S.E. Scientific Club ({{department}})`,
+      subject: params.customSubject || `Welcome to E.R.I.S.E. Scientific Club — {{department}}`,
       variables,
       blocks: [
         { id: 'b1', type: 'heading', text: 'Welcome to E.R.I.S.E. Scientific Club!', color: '#0d5c63' },
-        { id: 'b2', type: 'paragraph', text: 'Congratulations {{name}}!\n\nYour application to the {{department}} Department at E.R.I.S.E. Scientific Club has been officially accepted.' },
-        { id: 'b3', type: 'button', text: 'Join Club Community', url: waLink, align: 'center' },
+        { id: 'b2', type: 'paragraph', text: 'Congratulations {{name}}!\n\nYour application to the {{department}} Department at E.R.I.S.E. Scientific Club (HNS-RE2SD, Batna) has been officially accepted. We are thrilled to have you join our community of engineers and innovators.' },
+        { id: 'b3', type: 'event_card', title: 'Membership & Onboarding Details', showDateTime: Boolean(params.dateTime && params.dateTime !== 'TBA'), showLocation: Boolean(params.location), showNotes: true },
+        { id: 'b4', type: 'department_links' },
+        { id: 'b5', type: 'paragraph', text: 'If you have any questions, simply reply to this email or reach us at erise.club@hns-re2sd.dz.\n\nWarm regards,\nE.R.I.S.E. Scientific Club HR & Leadership Team', color: '#475569', fontSize: '13px' },
       ],
     };
   }
@@ -254,13 +256,15 @@ export default async function handler(req: any, res: any) {
     const newLogs: any[] = [];
 
     for (const target of targets) {
+      const tplDetails = (tpl?.theme_config as any)?.eventDetails || {};
       const combinedDateTime =
         input.dateTime ||
         input.eventDateTime ||
         [input.interviewDate, input.interviewTime].filter(Boolean).join(' ') ||
+        [tplDetails.day, tplDetails.time].filter(Boolean).join(' • ') ||
         'TBA';
-      const combinedLocation = input.location || input.eventLocation || input.interviewLocation || 'HNSRE Campus, Batna';
-      const combinedNotes = input.notes || input.eventNotes || input.customMessage || '';
+      const combinedLocation = input.location || input.eventLocation || input.interviewLocation || tplDetails.place || 'HNSRE Campus, Batna';
+      const combinedNotes = input.notes || input.eventNotes || input.customMessage || tplDetails.notes || '';
 
       let rendered;
       if (tpl) {
@@ -273,7 +277,7 @@ export default async function handler(req: any, res: any) {
             fullName: target.name,
             department: target.dept,
             departments: target.dept,
-            eventTitle: input.eventTitle || tpl.name || 'E.R.I.S.E. Event',
+            eventTitle: input.eventTitle || tplDetails.eventTitle || tpl.name || 'E.R.I.S.E. Event',
             dateTime: combinedDateTime,
             location: combinedLocation,
             notes: combinedNotes,

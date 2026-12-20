@@ -86,15 +86,27 @@ function sanitizeUrl(url: string | undefined): string {
   return 'https://erise-scientific-club.site';
 }
 
+function decodeEntities(str: string): string {
+  return str
+    .replace(/&#x2F;/gi, '/')
+    .replace(/&#47;/g, '/')
+    .replace(/&#x27;/gi, "'")
+    .replace(/&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
 export function interpolateMergeTags(templateStr: string, vars: Record<string, string>): string {
   return templateStr.replace(/\{\{(\w+)\}\}/g, (_m, key) => {
     const val = vars[key] ?? '';
-    return escapeHtml(String(val));
+    return escapeHtml(decodeEntities(String(val)));
   });
 }
 
 function interpolatePlain(templateStr: string, vars: Record<string, string>): string {
-  return templateStr.replace(/\{\{(\w+)\}\}/g, (_m, key) => String(vars[key] ?? ''));
+  return templateStr.replace(/\{\{(\w+)\}\}/g, (_m, key) => decodeEntities(String(vars[key] ?? '')));
 }
 
 export function renderEmailFromBlocks(params: {
@@ -202,6 +214,19 @@ export function renderEmailFromBlocks(params: {
       if (b.type === 'spacer') {
         const h = Math.min(80, Math.max(8, Number(b.height) || 16));
         return `<div style="clear:both;height:${h}px;"></div>`;
+      }
+
+      if (b.type === 'department_links') {
+        const waUrl = 'https://chat.whatsapp.com/I8vT4H3E27w3aM0V3kQ7wO';
+        const dept = escapeHtml(decodeEntities(vars.department || vars.departments || 'General'));
+        plainLines.push(`Assigned Department(s): ${vars.department || vars.departments || 'General'}\nJoin Club Community: ${waUrl}`);
+        return `
+          <div style="clear:both;background-color:#f0f9fa;border:1px solid #b8e0e6;border-radius:8px;padding:16px;margin:16px 0;text-align:center;">
+            <div style="font-size:12px;font-weight:700;color:${theme.accentColor};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Assigned Department: ${dept}</div>
+            <p style="margin:0 0 12px 0;font-size:13px;color:#244153;">Join the official E.R.I.S.E. member community to connect with your team and receive onboarding updates.</p>
+            <a href="${waUrl}" target="_blank" style="display:inline-block;background-color:${theme.buttonBg};color:${theme.buttonText};text-decoration:none;font-weight:700;font-size:13px;padding:10px 22px;border-radius:6px;font-family:${theme.fontFamily};">Join Club WhatsApp Group</a>
+          </div>
+        `;
       }
 
       return '';

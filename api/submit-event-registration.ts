@@ -7,23 +7,36 @@ const MemberPayloadSchema = z.object({
   is_leader: z.boolean().optional().default(true),
   full_name: z.string().min(2).max(160),
   email: z.string().email(),
-  phone: z.string().max(40).optional().default(''),
+  phone: z.string().max(40).nullable().optional().default(''),
 });
 
 const LegacyPayloadSchema = z.object({
   regPayload: z.object({
     event_id: z.union([z.number().int().positive(), z.string().min(1)]),
-    registration_type: z.string().max(40).optional().default('individual'),
+    registration_type: z.string().max(40).nullable().optional().default('individual'),
     team_name: z.string().max(160).nullable().optional(),
     institution: z.string().max(240).nullable().optional(),
     study_year: z.string().max(120).nullable().optional(),
-    has_companion: z.boolean().optional().default(false),
+    student_id: z.string().max(60).nullable().optional(),
+    has_companion: z.boolean().nullable().optional().default(false),
     companion_name: z.string().max(160).nullable().optional(),
     companion_role: z.string().max(120).nullable().optional(),
-    status: z.string().max(40).optional().default('pending'),
+    status: z.string().max(40).nullable().optional().default('pending'),
   }),
   memberPayloads: z.array(MemberPayloadSchema).min(1).max(12),
 });
+
+function resolveEventRegFields(eventRow: any) {
+  const raw = (eventRow?.member_custom_roles && typeof eventRow.member_custom_roles === 'object'
+    ? eventRow.member_custom_roles.__reg_fields
+    : null) || {};
+  const isTeam = eventRow?.registration_type === 'team';
+  return {
+    require_institution: typeof raw.require_institution === 'boolean' ? raw.require_institution : isTeam,
+    require_phone: typeof raw.require_phone === 'boolean' ? raw.require_phone : isTeam,
+    require_student_id: typeof raw.require_student_id === 'boolean' ? raw.require_student_id : false,
+  };
+}
 
 export default async function handler(req: any, res: any) {
   applySecurityCors(req, res, 'POST, OPTIONS');
@@ -45,7 +58,7 @@ export default async function handler(req: any, res: any) {
     }
     const { data: eventRow, error: eventErr } = await supabase
       .from('events')
-      .select('id, title, date, time, location, registration_enabled, event_category, email_template_id')
+      .select('id, title, date, time, location, registration_enabled, registration_type, event_category, email_template_id, member_custom_roles')
       .eq('id', eventIdNum)
       .maybeSingle();
 
@@ -77,17 +90,28 @@ export default async function handler(req: any, res: any) {
       return res.status(409).json({ error: 'This email is already registered for this event' });
     }
 
+    const regFields = resolveEventRegFields(eventRow);
+    const normalizedRegistrationType = (regPayload.registration_type || eventRow.registration_type || 'individual').trim() || 'individual';
+    const normalizedInstitution = (regPayload.institution || '').trim() || 'Not provided';
+    const normalizedStudyYear = (regPayload.study_year || '').trim() || 'Not specified';
+    const normalizedStudentId = (regPayload.student_id || '').trim() || null;
+    const normalizedTeamName = (regPayload.team_name || '').trim() || null;
+    const normalizedHasCompanion = Boolean(regPayload.has_companion);
+    const normalizedCompanionName = normalizedHasCompanion ? ((regPayload.companion_name || '').trim() || null) : null;
+    const normalizedCompanionRole = (regPayload.companion_role || '').trim() || null;
+
     const { data: regData, error: regError } = await supabase
       .from('event_registrations')
       .insert([{
         event_id: eventRow.id,
-        registration_type: regPayload.registration_type || 'individual',
-        team_name: regPayload.team_name || null,
-        institution: regPayload.institution || null,
-        study_year: regPayload.study_year || null,
-        has_companion: Boolean(regPayload.has_companion),
-        companion_name: regPayload.companion_name || null,
-        companion_role: regPayload.companion_role || null,
+        registration_type: normalizedRegistrationType,
+        team_name: normalizedTeamName,
+        institution: normalizedInstitution,
+        study_year: normalizedStudyYear,
+        student_id: normalizedStudentId,
+        has_companion: normalizedHasCompanion,
+        companion_name: normalizedCompanionName,
+        companion_role: normalizedCompanionRole,
         status: 'pending',
       }])
       .select('id')
@@ -98,10 +122,10 @@ export default async function handler(req: any, res: any) {
     const registrationId = regData.id;
     const finalMembers = memberPayloads.map(m => ({
       registration_id: registrationId,
-      is_leader: m.is_leader,
+      is_leader: Boolean(m.is_leader),
       full_name: m.full_name.trim(),
       email: m.email.trim().toLowerCase(),
-      phone: m.phone.trim(),
+      phone: (m.phone || '').trim(),
     }));
 
     const { error: membersError } = await supabase
@@ -114,6 +138,9 @@ export default async function handler(req: any, res: any) {
     // Emails are sent only when an admin accepts the registration from the dashboard.
     const emailSent = false;
     const googleStatus = getGoogleConfigStatus();
+    const sheetInstitution = regFields.require_institution ? normalizedInstitution : (normalizedInstitution === 'Not provided' ? '' : normalizedInstitution);
+    const sheetStudyYear = regFields.require_institution ? normalizedStudyYear : (normalizedStudyYear === 'Not specified' ? '' : normalizedStudyYear);
+    const sheetPhone = (leader.phone || '').trim();
 
     if (googleStatus.sheetsConfigured) {
       await appendRowToSheet(
@@ -123,13 +150,13 @@ export default async function handler(req: any, res: any) {
           new Date().toISOString(),
           String(registrationId),
           eventRow.title,
-          regPayload.registration_type || 'individual',
-          regPayload.team_name || '',
-          leader.full_name,
+          normalizedRegistrationType,
+          normalizedTeamName || '',
+          leader.full_name.trim(),
           normalizedLeaderEmail,
-          leader.phone,
-          regPayload.institution || '',
-          regPayload.study_year || '',
+          sheetPhone,
+          sheetInstitution,
+          sheetStudyYear,
           String(finalMembers.length),
           'pending',
         ]

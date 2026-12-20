@@ -97,7 +97,7 @@ export default async function handler(req: any, res: any) {
     if (table === 'event_registrations') {
       let query = supabase
         .from('event_registrations')
-        .select('*, events ( title, event_category, date, time, location, email_template_id ), event_registration_members ( * )')
+        .select('*, events ( title, event_category, registration_type, date, time, location, email_template_id, member_custom_roles ), event_registration_members ( * )')
         .order('registered_at', { ascending: false });
 
       if (eventId && eventId !== 'all') {
@@ -578,13 +578,42 @@ export default async function handler(req: any, res: any) {
       if (!table || !WRITE_TABLES.has(table) || !item || typeof item !== 'object') {
         return res.status(400).json({ error: 'Invalid save_item parameters' });
       }
+      let payloadToSave: Record<string, any> = { ...item };
+
+      // Preserve existing member_custom_roles keys and normalize __reg_fields toggles on events
+      if (table === 'events' && payloadToSave.member_custom_roles !== undefined) {
+        let existingRoles: Record<string, any> = {};
+        if (id) {
+          const { data: existingEvent } = await supabase
+            .from('events')
+            .select('member_custom_roles')
+            .eq('id', id)
+            .maybeSingle();
+          if (existingEvent?.member_custom_roles && typeof existingEvent.member_custom_roles === 'object') {
+            existingRoles = existingEvent.member_custom_roles;
+          }
+        }
+        const incomingRoles = payloadToSave.member_custom_roles && typeof payloadToSave.member_custom_roles === 'object'
+          ? payloadToSave.member_custom_roles
+          : {};
+        const mergedRoles: Record<string, any> = { ...existingRoles, ...incomingRoles };
+        if (incomingRoles.__reg_fields && typeof incomingRoles.__reg_fields === 'object') {
+          mergedRoles.__reg_fields = {
+            require_institution: Boolean(incomingRoles.__reg_fields.require_institution),
+            require_phone: Boolean(incomingRoles.__reg_fields.require_phone),
+            require_student_id: Boolean(incomingRoles.__reg_fields.require_student_id),
+          };
+        }
+        payloadToSave = { ...payloadToSave, member_custom_roles: mergedRoles };
+      }
+
       if (id) {
-        const { data, error } = await supabase.from(table).update(item).eq('id', id).select();
+        const { data, error } = await supabase.from(table).update(payloadToSave).eq('id', id).select();
         if (error) return res.status(500).json({ error: error.message });
         await logAuditEvent(supabase, session, 'update_item', table, id);
         return res.status(200).json({ success: true, data });
       } else {
-        const { data, error } = await supabase.from(table).insert([item]).select();
+        const { data, error } = await supabase.from(table).insert([payloadToSave]).select();
         if (error) return res.status(500).json({ error: error.message });
         await logAuditEvent(supabase, session, 'create_item', table, data?.[0]?.id);
         return res.status(200).json({ success: true, data });

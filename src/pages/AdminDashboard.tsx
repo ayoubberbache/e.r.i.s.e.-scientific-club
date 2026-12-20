@@ -35,6 +35,32 @@ const getAdminAuthHeaders = (): Record<string, string> => ({
   'Content-Type': 'application/json',
 });
 
+const PLACEHOLDER_FIELD_VALUES = new Set(['', 'not provided', 'not specified', 'n/a', '—', '-']);
+
+const getDisplayFieldValue = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const decoded = decodeHtmlEntities(value).trim();
+  if (!decoded || PLACEHOLDER_FIELD_VALUES.has(decoded.toLowerCase())) {
+    return null;
+  }
+  return decoded;
+};
+
+const readEventRegFields = (event: any) => {
+  const raw =
+    (event?.member_custom_roles &&
+      typeof event.member_custom_roles === 'object' &&
+      !Array.isArray(event.member_custom_roles)
+      ? event.member_custom_roles.__reg_fields
+      : null) || {};
+  const isTeam = event?.registration_type === 'team';
+  return {
+    require_institution: typeof raw.require_institution === 'boolean' ? raw.require_institution : isTeam,
+    require_phone: typeof raw.require_phone === 'boolean' ? raw.require_phone : isTeam,
+    require_student_id: typeof raw.require_student_id === 'boolean' ? raw.require_student_id : false,
+  };
+};
+
 export function AdminDashboard() {
   const { portalSlug } = useParams<{ portalSlug?: string }>();
   const navigate = useNavigate();
@@ -825,7 +851,7 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
       if (!fetched) {
         let query = supabase.from('event_registrations').select(`
           *,
-          events ( title, event_category, date, time, location, email_template_id ),
+          events ( title, event_category, date, time, location, email_template_id, registration_type, member_custom_roles ),
           event_registration_members ( * )
         `).order('registered_at', { ascending: false });
 
@@ -1086,12 +1112,16 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
       if ((activeTab === 'events' || activeTab === 'achievements') && !itemData.images && itemData.image) {
         itemData.images = [itemData.image];
       }
-      if (activeTab === 'events' && itemData.registration_type) {
-        if (itemData.registration_type.startsWith('custom')) {
+      if (activeTab === 'events') {
+        if (itemData.registration_type && itemData.registration_type.startsWith('custom')) {
           const parts = itemData.registration_type.split(':');
           itemData.custom_event_type = parts.slice(1).join(':').trim();
           itemData.registration_type = 'custom';
         }
+        const regFields = readEventRegFields(item);
+        itemData.require_institution = regFields.require_institution;
+        itemData.require_phone = regFields.require_phone;
+        itemData.require_student_id = regFields.require_student_id;
       }
       setFormData(itemData);
       setDeadlinePreset('custom');
@@ -1105,7 +1135,11 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
           custom_event_type: '',
           min_team_size: 2,
           max_team_size: 5,
-          registration_deadline: d.toISOString().slice(0, 16)
+          registration_deadline: d.toISOString().slice(0, 16),
+          require_institution: false,
+          require_phone: false,
+          require_student_id: false,
+          member_custom_roles: {},
         });
         setDeadlinePreset('3');
       } else {
@@ -1255,6 +1289,23 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
             : 'custom';
         }
         delete payload.custom_event_type;
+        const existingRoles =
+          payload.member_custom_roles &&
+          typeof payload.member_custom_roles === 'object' &&
+          !Array.isArray(payload.member_custom_roles)
+            ? payload.member_custom_roles
+            : {};
+        payload.member_custom_roles = {
+          ...existingRoles,
+          __reg_fields: {
+            require_institution: Boolean(payload.require_institution),
+            require_phone: Boolean(payload.require_phone),
+            require_student_id: Boolean(payload.require_student_id),
+          },
+        };
+        delete payload.require_institution;
+        delete payload.require_phone;
+        delete payload.require_student_id;
         if (payload.start_date && !payload.date) {
           const sd = new Date(payload.start_date);
           const formatted = sd.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -1264,6 +1315,9 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
         }
       } else {
         delete payload.custom_event_type;
+        delete payload.require_institution;
+        delete payload.require_phone;
+        delete payload.require_student_id;
         delete payload.registration_enabled;
         delete payload.registration_type;
         delete payload.min_team_size;
@@ -2105,11 +2159,77 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                   </div>
                 )}
 
-                <div className="p-2.5 rounded bg-sky-50 border border-sky-200 text-[11px] text-sky-900 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold">Phone Number Field</span>
-                    <span className="px-1.5 py-0.5 bg-white border border-sky-300 font-mono text-[10px] font-bold">Optional (Off)</span>
+                {/* Per-Event Registration Form Field Toggles */}
+                <div className="pt-2 border-t border-slate-200 mt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">Registration Form Fields</span>
+                    <span className="text-[10px] text-slate-500">Full Name &amp; Email are always required</span>
                   </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {[
+                      {
+                        key: 'require_institution',
+                        label: 'Require Institution & Study Year',
+                        hint: 'Shows Student Affiliation, Institution & Study Year fields',
+                      },
+                      {
+                        key: 'require_phone',
+                        label: 'Require Phone Number',
+                        hint: 'Shows Phone Number input for each participant',
+                      },
+                      {
+                        key: 'require_student_id',
+                        label: 'Require Student Registration Number (12 digits)',
+                        hint: 'Requires a 12-digit student registration number',
+                      },
+                    ].map((field) => {
+                      const isOn = Boolean(formData[field.key]);
+                      return (
+                        <button
+                          key={field.key}
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          onClick={() => handleInputChange(field.key, !isOn)}
+                          className={`w-full flex items-center justify-between gap-3 p-2.5 border text-left transition-colors cursor-pointer ${
+                            isOn
+                              ? 'bg-emerald-50/70 border-emerald-300'
+                              : 'bg-white border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="block text-xs font-bold text-slate-900">{field.label}</span>
+                            <span className="block text-[11px] text-slate-500">{field.hint}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`px-1.5 py-0.5 font-mono text-[10px] font-bold border ${
+                                isOn
+                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  : 'bg-slate-100 text-slate-600 border-slate-300'
+                              }`}
+                            >
+                              {isOn ? 'ON' : 'OFF'}
+                            </span>
+                            <span
+                              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                                isOn ? 'bg-emerald-600' : 'bg-slate-300'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                  isOn ? 'translate-x-[18px]' : 'translate-x-1'
+                                }`}
+                              />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded bg-sky-50 border border-sky-200 text-[11px] text-sky-900 mt-3">
                   <div className="flex items-center justify-between">
                     <span className="font-bold">Confirmation Email Trigger</span>
                     <span className="px-1.5 py-0.5 bg-white border border-sky-300 font-mono text-[10px] font-bold">After Admin Acceptance</span>
@@ -2451,7 +2571,9 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
               const isTeam = item.registration_type === 'team';
               const isMember = isAttendeeClubMember(item);
               const studentIdMatch = item.institution?.match(/\[ID:\s*(\d+)\]/) || item.companion_role?.match(/Student ID:\s*(\d+)/) || item.team_name?.match(/Student ID:\s*(\d+)/);
-              const studentId = studentIdMatch ? studentIdMatch[1] : null;
+              const studentId = getDisplayFieldValue(item.student_id) || (studentIdMatch ? studentIdMatch[1] : null);
+              const displayInstitution = getDisplayFieldValue(item.institution);
+              const displayStudyYear = getDisplayFieldValue(item.study_year);
 
               return (
                 <div
@@ -2498,8 +2620,8 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
 
                         <p className="text-xs text-slate-500 mt-0.5">
                           Event: <strong className="text-slate-800">{item.events?.title || `#${item.event_id}`}</strong>
-                          {item.institution ? ` • ${decodeHtmlEntities(item.institution)}` : ''}
-                          {item.study_year ? ` (${decodeHtmlEntities(item.study_year)})` : ''}
+                          {displayInstitution ? ` • ${displayInstitution}` : ''}
+                          {displayStudyYear ? (displayInstitution ? ` (${displayStudyYear})` : ` • ${displayStudyYear}`) : ''}
                         </p>
                       </div>
                     </div>
@@ -2581,7 +2703,13 @@ Registered Date: ${member.registered_at ? formatDate(member.registered_at) : 'N/
                                   </div>
                                   <div className="space-y-0.5 text-xs text-slate-600">
                                     <p><strong className="text-slate-500 font-normal">Email:</strong> <a href={`mailto:${m.email}`} className="text-slate-800 hover:underline">{m.email}</a></p>
-                                    <p><strong className="text-slate-500 font-normal">Phone:</strong> <a href={`tel:${m.phone}`} className="text-slate-800 font-mono hover:underline">{m.phone}</a></p>
+                                    {(() => {
+                                      const displayPhone = getDisplayFieldValue(m.phone);
+                                      if (!displayPhone) return null;
+                                      return (
+                                        <p><strong className="text-slate-500 font-normal">Phone:</strong> <a href={`tel:${displayPhone}`} className="text-slate-800 font-mono hover:underline">{displayPhone}</a></p>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
 

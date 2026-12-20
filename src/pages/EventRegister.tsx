@@ -18,6 +18,33 @@ interface MemberInput {
   phone: string;
 }
 
+interface RegFieldsConfig {
+  require_institution: boolean;
+  require_phone: boolean;
+  require_student_id: boolean;
+}
+
+function getEventRegFields(event: any): RegFieldsConfig {
+  const raw =
+    event?.member_custom_roles &&
+    typeof event.member_custom_roles === 'object' &&
+    !Array.isArray(event.member_custom_roles) &&
+    event.member_custom_roles.__reg_fields &&
+    typeof event.member_custom_roles.__reg_fields === 'object' &&
+    !Array.isArray(event.member_custom_roles.__reg_fields)
+      ? event.member_custom_roles.__reg_fields
+      : {};
+  const isTeamEvent = event?.registration_type === 'team';
+  return {
+    require_institution:
+      typeof raw.require_institution === 'boolean' ? raw.require_institution : isTeamEvent,
+    require_phone:
+      typeof raw.require_phone === 'boolean' ? raw.require_phone : isTeamEvent,
+    require_student_id:
+      typeof raw.require_student_id === 'boolean' ? raw.require_student_id : false
+  };
+}
+
 export function EventRegister() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
@@ -249,8 +276,11 @@ export function EventRegister() {
 
     const isHackathon = event.registration_type === 'hackathon';
     const isTeam = isHackathon ? participationMode === 'team' : event.registration_type === 'team';
-    const isSimpleWorkshop = !isTeam && !isHackathon && (event.registration_type === 'individual' || /workshop/i.test(String(event.title || '')));
-    const isWorkshopOrBootcamp = !isSimpleWorkshop && (event.registration_type === 'workshop' || event.registration_type === 'bootcamp');
+    const {
+      require_institution: requireInstitution,
+      require_phone: requirePhone,
+      require_student_id: requireStudentId
+    } = getEventRegFields(event);
     const cleanTeamName = sanitizeString(teamName);
 
     if (isTeam && !cleanTeamName) {
@@ -258,29 +288,29 @@ export function EventRegister() {
       return;
     }
 
-    // 12-digit student registration number validation for non-simple workshops/bootcamps
-    if (isWorkshopOrBootcamp) {
-      const cleanStudentNum = studentNumber.trim();
+    // 12-digit student registration number validation when enabled for this event
+    const cleanStudentNum = requireStudentId ? studentNumber.trim() : '';
+    if (requireStudentId) {
       if (!cleanStudentNum || !/^\d{12}$/.test(cleanStudentNum)) {
         setError(language === 'ar' ? 'يرجى إدخال رقم تسجيل جامعي صالح مكوّن من 12 رقماً.' : 'Please enter a valid 12-digit student registration number.');
         return;
       }
     }
 
-    const selectedInst = isSimpleWorkshop
-      ? HNS_RE2SD_NAME
+    const selectedInst = !requireInstitution
+      ? 'Not provided'
       : isLocalStudent
         ? HNS_RE2SD_NAME
         : (institution === 'Other Institution / University' || institution === 'تحديد مؤسسة أخرى'
           ? sanitizeString(customInstitution)
           : sanitizeString(institution));
 
-    if (!isSimpleWorkshop && !selectedInst) {
+    if (requireInstitution && !selectedInst) {
       setError(language === 'ar' ? 'يرجى اختيار أو كتابة اسم المؤسسة / الجامعة.' : 'Please select or specify your institution/university.');
       return;
     }
 
-    if (!isSimpleWorkshop && !studyYear) {
+    if (requireInstitution && !studyYear) {
       setError(language === 'ar' ? 'يرجى اختيار المستوى الدراسي.' : 'Please select your study year.');
       return;
     }
@@ -292,7 +322,7 @@ export function EventRegister() {
       
       const cleanName = sanitizeString(m.full_name);
       const cleanEmail = sanitizeString(m.email).toLowerCase();
-      const cleanPhone = isSimpleWorkshop ? '' : sanitizeString(m.phone);
+      const cleanPhone = requirePhone ? sanitizeString(m.phone) : '';
 
       if (!cleanName) {
         setError(`${language === 'ar' ? 'يرجى كتابة الاسم واللقب لـ' : 'Please enter full name for'} ${roleLabel}.`);
@@ -302,7 +332,7 @@ export function EventRegister() {
         setError(`${language === 'ar' ? 'يرجى كتابة بريد إلكتروني صالح لـ' : 'Please enter a valid email for'} ${roleLabel}.`);
         return;
       }
-      if (cleanPhone && !isValidPhone(cleanPhone)) {
+      if (requirePhone && cleanPhone && !isValidPhone(cleanPhone)) {
         setError(`${language === 'ar' ? 'يرجى كتابة رقم هاتف صالح لـ' : 'Please enter a valid phone number for'} ${roleLabel}.`);
         return;
       }
@@ -310,7 +340,7 @@ export function EventRegister() {
       sanitizedMembers.push({
         full_name: cleanName,
         email: cleanEmail,
-        phone: cleanPhone
+        phone: cleanPhone || ''
       });
     }
 
@@ -325,20 +355,22 @@ export function EventRegister() {
     setLastSubmitTime(now);
 
     try {
-      const cleanStudentNum = studentNumber.trim();
-      const instWithId = cleanStudentNum ? `${selectedInst} [ID: ${cleanStudentNum}]` : selectedInst;
+      const instWithId = requireInstitution
+        ? (cleanStudentNum ? `${selectedInst} [ID: ${cleanStudentNum}]` : selectedInst)
+        : 'Not provided';
       const teamOrStudent = isTeam ? cleanTeamName : (cleanStudentNum ? `Student ID: ${cleanStudentNum}` : null);
       const companionOrStudent = isTeam && hasCompanion ? cleanCompanionRole : (cleanStudentNum ? `Student ID: ${cleanStudentNum}` : null);
 
       const regPayload = {
         event_id: Number(event.id),
         registration_type: isHackathon ? (isTeam ? 'team' : 'individual') : (event.registration_type || 'individual'),
-        team_name: isSimpleWorkshop ? null : teamOrStudent,
-        institution: isSimpleWorkshop ? null : instWithId,
-        study_year: isSimpleWorkshop ? null : sanitizeString(studyYear),
+        team_name: teamOrStudent,
+        institution: instWithId || 'Not provided',
+        study_year: requireInstitution ? (sanitizeString(studyYear) || 'Not specified') : 'Not specified',
+        student_id: cleanStudentNum || null,
         has_companion: isTeam ? hasCompanion : false,
         companion_name: isTeam && hasCompanion ? cleanCompanionName : null,
-        companion_role: isSimpleWorkshop ? null : companionOrStudent,
+        companion_role: companionOrStudent,
         status: 'pending'
       };
 
@@ -346,7 +378,7 @@ export function EventRegister() {
         is_leader: isTeam ? index === 0 : true,
         full_name: m.full_name,
         email: m.email,
-        phone: m.phone
+        phone: m.phone || ''
       }));
 
       // 1. Primary: Serverless API proxy
@@ -406,8 +438,12 @@ export function EventRegister() {
   const isHackathon = event.registration_type === 'hackathon';
   const isCustom = event.registration_type === 'custom' || (!['hackathon', 'workshop', 'bootcamp', 'individual', 'team'].includes(event.registration_type) && !!event.registration_type);
   const isTeam = isHackathon ? participationMode === 'team' : event.registration_type === 'team';
-  const isSimpleWorkshop = !isTeam && !isHackathon && (event.registration_type === 'individual' || /workshop/i.test(String(event.title || '')));
-  const isWorkshopOrBootcamp = !isSimpleWorkshop && (event.registration_type === 'workshop' || event.registration_type === 'bootcamp');
+  const isWorkshopOrBootcamp = event.registration_type === 'workshop' || event.registration_type === 'bootcamp';
+  const {
+    require_institution: requireInstitution,
+    require_phone: requirePhone,
+    require_student_id: requireStudentId
+  } = getEventRegFields(event);
   const eventTitle = getLocalized(event, 'title') || event.title;
   const eventDesc = getLocalized(event, 'description') || event.description;
   const eventLocation = getLocalized(event, 'location') || event.location;
@@ -434,8 +470,10 @@ export function EventRegister() {
           }`}>
             {isHackathon ? (
               language === 'ar' ? 'هاكاثون (فريق أو فردي)' : 'Hackathon (Team / Individual)'
-            ) : isWorkshopOrBootcamp ? (
+            ) : requireStudentId ? (
               language === 'ar' ? 'ورشة عمل / تدريب (رقم التسجيل مطلوب)' : 'Workshop / Bootcamp (Student ID Required)'
+            ) : isWorkshopOrBootcamp ? (
+              language === 'ar' ? 'ورشة عمل / تدريب' : 'Workshop / Bootcamp'
             ) : isCustom ? (
               event.registration_type?.startsWith('custom:') 
                 ? event.registration_type.split(':')[1]
@@ -634,8 +672,8 @@ export function EventRegister() {
                   </div>
                 )}
 
-                {/* 12-Digit Student Registration Number for Workshops / Bootcamps */}
-                {isWorkshopOrBootcamp && (
+                {/* 12-Digit Student Registration Number */}
+                {requireStudentId && (
                   <div className={`p-4 border space-y-2 ${
                     isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
                   }`}>
@@ -705,7 +743,7 @@ export function EventRegister() {
                 )}
 
                 {/* Local (HNS-RE2SD) vs Non-Local Toggle */}
-                {!isSimpleWorkshop && (
+                {requireInstitution && (
                 <>
                 <div className="space-y-2">
                   <label className={`block text-xs font-bold uppercase tracking-wider ${
@@ -880,7 +918,7 @@ export function EventRegister() {
                         )}
                       </div>
 
-                      <div className={`grid grid-cols-1 ${isSimpleWorkshop ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2.5`}>
+                      <div className={`grid grid-cols-1 ${requirePhone ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
                         <input
                           type="text"
                           value={member.full_name}
@@ -905,7 +943,7 @@ export function EventRegister() {
                               : 'bg-white border-slate-300 text-slate-900 focus:border-[#0d5c63] focus:outline-none'
                           }`}
                         />
-                        {!isSimpleWorkshop && (
+                        {requirePhone && (
                         <input
                           type="tel"
                           value={member.phone}
